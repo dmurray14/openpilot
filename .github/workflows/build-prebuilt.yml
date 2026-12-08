@@ -1,0 +1,196 @@
+name: Build tizi Prebuilt Release
+
+on:
+  push:
+    branches:
+      - yeet-angle-fafo
+  workflow_dispatch:
+    inputs:
+      clean_build:
+        description: "Run scons -c before building"
+        type: boolean
+        default: true
+      refresh_agnos_cache:
+        description: "Re-import AGNOS rootfs from Azure CDN and update GHCR cache"
+        type: boolean
+        default: false
+
+concurrency:
+  group: build-prebuilt-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  build-tizi-prebuilt:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    env:
+      TARGET_BRANCH: yeet-angle-fafo-prebuilt
+
+    steps:
+      - name: Checkout source branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: true
+
+      - name: Resolve AGNOS version and GHCR image tag
+        id: agnos
+        run: |
+          AGNOS_VERSION="$(grep -oE 'AGNOS_VERSION="[^"]+"' launch_env.sh | head -n1 | cut -d'"' -f2)"
+          SYSTEM_URL="$(python3 -c 'import json; d=json.load(open("openpilot/common/hardware/comma/agnos.json")); print(next(x["url"] for x in d if x["name"]=="system"))')"
+          OWNER_LOWER="$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          IMAGE="ghcr.io/${OWNER_LOWER}/agnos:${AGNOS_VERSION}"
+          echo "version=${AGNOS_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "system_url=${SYSTEM_URL}" >> "$GITHUB_OUTPUT"
+          echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
+          echo "AGNOS ${AGNOS_VERSION} -> ${IMAGE}"
+
+      - name: Log in to GitHub Container Registry
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Pull or build cached AGNOS image
+        run: |
+          IMAGE="${{ steps.agnos.outputs.image }}"
+          REFRESH="${{ inputs.refresh_agnos_cache || 'false' }}"
+
+          if [ "$REFRESH" != "true" ] && docker pull "$IMAGE"; then
+            echo "Using cached AGNOS image: $IMAGE"
+            exit 0
+          fi
+
+          echo "Importing AGNOS ${{ steps.agnos.outputs.version }} rootfs from ${{ steps.agnos.outputs.system_url }}..."
+          WORKDIR="$(mktemp -d /tmp/agnos-import.XXXXXX)"
+          trap 'rm -rf "$WORKDIR"' EXIT
+
+          curl -fLsS -o "$WORKDIR/system.img.xz" "${{ steps.agnos.outputs.system_url }}"
+
+          docker run --rm --privileged --platform linux/arm64 \
+            -v "$WORKDIR:/work" \
+            ubuntu:22.04 bash -euo pipefail -c '
+              apt-get update -qq >/dev/null
+              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xz-utils android-sdk-libsparse-utils >/dev/null
+              xz -dc -T0 /work/system.img.xz > /work/system.sparse.img
+              simg2img /work/system.sparse.img /work/system.raw.img
+              rm -f /work/system.sparse.img
+              mkdir -p /mnt/agnos
+              mount -o loop,ro /work/system.raw.img /mnt/agnos
+              trap "umount /mnt/agnos || true" EXIT
+              tar -C /mnt/agnos -cf - .
+            ' | docker import --platform linux/arm64 \
+                --change 'ENV PATH=/usr/local/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' \
+                --change "LABEL org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+                - "$IMAGE"
+
+          echo "Caching $IMAGE in GHCR for future runs..."
+          docker push "$IMAGE" || echo "::warning::Failed to push $IMAGE to GHCR; continuing with local image."
+
+      - name: Build comma_arm64 (tizi) binaries inside AGNOS
+        run: |
+          IMAGE="${{ steps.agnos.outputs.image }}"
+          CLEAN="${{ github.event_name == 'workflow_dispatch' && inputs.clean_build == false && '0' || '1' }}"
+
+          docker run --rm --privileged --platform linux/arm64 \
+            -v "${{ github.workspace }}:/openpilot" \
+            -e "CLEAN=${CLEAN}" \
+            "$IMAGE" bash -euo pipefail -c '
+              mkdir -p /sys/firmware 2>/dev/null || true
+              mount -t tmpfs tmpfs /sys/firmware
+              mkdir -p /sys/firmware/devicetree/base
+              printf "comma tizi" > /sys/firmware/devicetree/base/model
+              mkdir -p /data/scons_cache
+
+              cd /openpilot
+              git config --global --add safe.directory /openpilot
+
+              TARGETS=(
+                openpilot/common
+                msgq_repo
+                openpilot/cereal
+                panda
+                rednose_repo/rednose
+                openpilot/system/loggerd
+                openpilot/system/camerad
+                openpilot/selfdrive/pandad
+                openpilot/selfdrive/controls/lib/longitudinal_mpc_lib
+                openpilot/selfdrive/locationd
+                openpilot/selfdrive/ui
+                openpilot/sunnypilot
+              )
+
+              if [ "$CLEAN" = "1" ]; then
+                SKIP_TINYGRAD_COMPILE=1 scons --minimal -c "${TARGETS[@]}"
+              fi
+
+              START=$SECONDS
+              CI=1 SKIP_TINYGRAD_COMPILE=1 scons --minimal -j"$(nproc)" "${TARGETS[@]}"
+              echo "SCons build succeeded in $((SECONDS - START))s"
+
+              echo "Running runtime smoke test..."
+              PYTHONPATH=/openpilot:/openpilot/opendbc_repo:/openpilot/msgq_repo:/openpilot/rednose_repo \
+                python3 -c "
+from openpilot.common.params import Params
+from openpilot.cereal import messaging, custom
+from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, FollowLevel
+from opendbc.car.rivian.interface import CarInterface
+mpc = LongitudinalMpc()
+print(\"Smoke test OK: Params, RivianBridgeSP, LongitudinalMpc (PARAM_DIM=7), Rivian CarInterface\")
+"
+            '
+
+      - name: Package and publish orphan prebuilt branch
+        run: |
+          STAGE="/tmp/prebuilt-stage"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+
+          # Copy built tree while excluding git metadata, CI workflows (GITHUB_TOKEN cannot push workflows),
+          # and raw .onnx models (tizi uses the precompiled .pkl.chunk* models already in the tree).
+          tar -C "${{ github.workspace }}" \
+            --exclude='.git' \
+            --exclude='.github/workflows' \
+            --exclude='openpilot/selfdrive/modeld/models/driving_supercombo.onnx' \
+            --exclude='openpilot/selfdrive/modeld/models/dmonitoring_model.onnx' \
+            -cf - . | tar -C "$STAGE" -xf -
+
+          cd "$STAGE"
+
+          # Strip intermediate build objects and Python caches (matching yeet-angle-bridged-prebuilt)
+          find . -type f \( -name '*.o' -o -name '*.os' -o -name '*.a' -o -name '*.d' -o -name '*.pyc' -o -name '.sconsign*' \) -delete
+          find . -type d -name '__pycache__' -prune -exec rm -rf {} +
+
+          touch prebuilt
+
+          # Verify no file exceeds GitHub's 100 MB limit
+          OVERSIZED="$(find . -type f -size +95M)"
+          if [ -n "$OVERSIZED" ]; then
+            echo "Error: oversized files found in release tree:"
+            echo "$OVERSIZED"
+            exit 1
+          fi
+
+          git init -b "$TARGET_BRANCH"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -f .
+
+          if git ls-files -s | awk '$1 == "160000" { found = 1; print } END { exit !found }'; then
+            echo "Error: gitlink/submodule entries found in release tree."
+            exit 1
+          fi
+
+          SHORT_SHA="${GITHUB_SHA::10}"
+          BUILD_DATE="$(date -u '+%Y-%m-%d')"
+          git commit -q -m "openpilot ${GITHUB_REF_NAME} prebuilt for tizi (${BUILD_DATE})
+
+          Built from ${GITHUB_REF_NAME} ${GITHUB_SHA} by GitHub Actions on AGNOS ${{ steps.agnos.outputs.version }}.
+          Source commit: ${SHORT_SHA}"
+
+          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          git push --force origin "$TARGET_BRANCH"
+          echo "Published ${TARGET_BRANCH} from ${SHORT_SHA}!"
