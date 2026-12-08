@@ -132,10 +132,11 @@ jobs:
           echo "SCons build succeeded in $((SECONDS - START))s"
 
           # Verify RUNPATH points at /data/openpilot and VisionIPC built with Qualcomm ION (visionbuf_ion.cc)
-          readelf -d openpilot/sunnypilot/selfdrive/locationd/locationd | grep -q '/data/openpilot/openpilot/sunnypilot/selfdrive/locationd/models/generated'
-          nm -C openpilot/system/camerad/camerad | grep -q 'IonFileHandle'
-          nm -C openpilot/system/loggerd/encoderd | grep -q 'IonFileHandle'
-          nm -C msgq_repo/msgq/visionipc/visionipc_pyx.so | grep -q 'IonFileHandle'
+          # Avoid grep -q under set -o pipefail (early close triggers SIGPIPE 141 on nm/readelf).
+          readelf -d openpilot/sunnypilot/selfdrive/locationd/locationd | grep '/data/openpilot/openpilot/sunnypilot/selfdrive/locationd/models/generated' >/dev/null
+          nm -C openpilot/system/camerad/camerad | grep 'IonFileHandle' >/dev/null
+          nm -C openpilot/system/loggerd/encoderd | grep 'IonFileHandle' >/dev/null
+          nm -C msgq_repo/msgq/visionipc/visionipc_pyx.so | grep 'IonFileHandle' >/dev/null
 
           echo "Running runtime smoke test..."
           PYTHONPATH=/data/openpilot:/data/openpilot/opendbc_repo:/data/openpilot/msgq_repo:/data/openpilot/rednose_repo \
