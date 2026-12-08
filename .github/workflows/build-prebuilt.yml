@@ -102,6 +102,7 @@ jobs:
           mount -t tmpfs tmpfs /sys/firmware
           mkdir -p /sys/firmware/devicetree/base
           printf "comma tizi" > /sys/firmware/devicetree/base/model
+          touch /dev/ion
           mkdir -p /data/scons_cache
 
           cd /data/openpilot
@@ -130,8 +131,11 @@ jobs:
           CI=1 SKIP_TINYGRAD_COMPILE=1 scons --minimal -j"$(nproc)" "${TARGETS[@]}"
           echo "SCons build succeeded in $((SECONDS - START))s"
 
-          # Verify RUNPATH points at /data/openpilot, not a temporary mount path
+          # Verify RUNPATH points at /data/openpilot and VisionIPC built with Qualcomm ION (visionbuf_ion.cc)
           readelf -d openpilot/sunnypilot/selfdrive/locationd/locationd | grep -q '/data/openpilot/openpilot/sunnypilot/selfdrive/locationd/models/generated'
+          nm -C openpilot/system/camerad/camerad | grep -q 'IonFileHandle'
+          nm -C openpilot/system/loggerd/encoderd | grep -q 'IonFileHandle'
+          nm -C msgq_repo/msgq/visionipc/visionipc_pyx.so | grep -q 'IonFileHandle'
 
           echo "Running runtime smoke test..."
           PYTHONPATH=/data/openpilot:/data/openpilot/opendbc_repo:/data/openpilot/msgq_repo:/data/openpilot/rednose_repo \
