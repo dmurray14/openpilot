@@ -24,8 +24,10 @@ function agnos_init {
     if $AGNOS_PY --verify $MANIFEST; then
       sudo reboot
     fi
+    UPDATER="/usr/comma/updater"
+    [ -x "$UPDATER" ] || UPDATER="$DIR/openpilot/common/hardware/comma/updater"
     while true; do
-      $DIR/openpilot/common/hardware/comma/updater $AGNOS_PY $MANIFEST
+      $UPDATER $AGNOS_PY $MANIFEST
     done
   fi
 }
