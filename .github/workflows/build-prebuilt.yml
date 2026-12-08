@@ -94,53 +94,46 @@ jobs:
           IMAGE="${{ steps.agnos.outputs.image }}"
           CLEAN="${{ github.event_name == 'workflow_dispatch' && inputs.clean_build == false && '0' || '1' }}"
 
-          docker run --rm --privileged --platform linux/arm64 \
+          docker run -i --rm --privileged --platform linux/arm64 \
             -v "${{ github.workspace }}:/openpilot" \
             -e "CLEAN=${CLEAN}" \
-            "$IMAGE" bash -euo pipefail -c '
-              mkdir -p /sys/firmware 2>/dev/null || true
-              mount -t tmpfs tmpfs /sys/firmware
-              mkdir -p /sys/firmware/devicetree/base
-              printf "comma tizi" > /sys/firmware/devicetree/base/model
-              mkdir -p /data/scons_cache
+            "$IMAGE" bash -euo pipefail <<'EOF'
+          mkdir -p /sys/firmware 2>/dev/null || true
+          mount -t tmpfs tmpfs /sys/firmware
+          mkdir -p /sys/firmware/devicetree/base
+          printf "comma tizi" > /sys/firmware/devicetree/base/model
+          mkdir -p /data/scons_cache
 
-              cd /openpilot
-              git config --global --add safe.directory /openpilot
+          cd /openpilot
+          git config --global --add safe.directory /openpilot
 
-              TARGETS=(
-                openpilot/common
-                msgq_repo
-                openpilot/cereal
-                panda
-                rednose_repo/rednose
-                openpilot/system/loggerd
-                openpilot/system/camerad
-                openpilot/selfdrive/pandad
-                openpilot/selfdrive/controls/lib/longitudinal_mpc_lib
-                openpilot/selfdrive/locationd
-                openpilot/selfdrive/ui
-                openpilot/sunnypilot
-              )
+          TARGETS=(
+            openpilot/common
+            msgq_repo
+            openpilot/cereal
+            panda
+            rednose_repo/rednose
+            openpilot/system/loggerd
+            openpilot/system/camerad
+            openpilot/selfdrive/pandad
+            openpilot/selfdrive/controls/lib/longitudinal_mpc_lib
+            openpilot/selfdrive/locationd
+            openpilot/selfdrive/ui
+            openpilot/sunnypilot
+          )
 
-              if [ "$CLEAN" = "1" ]; then
-                SKIP_TINYGRAD_COMPILE=1 scons --minimal -c "${TARGETS[@]}"
-              fi
+          if [ "$CLEAN" = "1" ]; then
+            SKIP_TINYGRAD_COMPILE=1 scons --minimal -c "${TARGETS[@]}"
+          fi
 
-              START=$SECONDS
-              CI=1 SKIP_TINYGRAD_COMPILE=1 scons --minimal -j"$(nproc)" "${TARGETS[@]}"
-              echo "SCons build succeeded in $((SECONDS - START))s"
+          START=$SECONDS
+          CI=1 SKIP_TINYGRAD_COMPILE=1 scons --minimal -j"$(nproc)" "${TARGETS[@]}"
+          echo "SCons build succeeded in $((SECONDS - START))s"
 
-              echo "Running runtime smoke test..."
-              PYTHONPATH=/openpilot:/openpilot/opendbc_repo:/openpilot/msgq_repo:/openpilot/rednose_repo \
-                python3 -c "
-from openpilot.common.params import Params
-from openpilot.cereal import messaging, custom
-from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, FollowLevel
-from opendbc.car.rivian.interface import CarInterface
-mpc = LongitudinalMpc()
-print(\"Smoke test OK: Params, RivianBridgeSP, LongitudinalMpc (PARAM_DIM=7), Rivian CarInterface\")
-"
-            '
+          echo "Running runtime smoke test..."
+          PYTHONPATH=/openpilot:/openpilot/opendbc_repo:/openpilot/msgq_repo:/openpilot/rednose_repo \
+            python3 -c "from openpilot.common.params import Params; from openpilot.cereal import messaging, custom; from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, FollowLevel; from opendbc.car.rivian.interface import CarInterface; LongitudinalMpc(); print('Smoke test OK')"
+          EOF
 
       - name: Package and publish orphan prebuilt branch
         run: |
