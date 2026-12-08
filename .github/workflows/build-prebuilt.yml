@@ -95,7 +95,7 @@ jobs:
           CLEAN="${{ github.event_name == 'workflow_dispatch' && inputs.clean_build == false && '0' || '1' }}"
 
           docker run -i --rm --privileged --platform linux/arm64 \
-            -v "${{ github.workspace }}:/openpilot" \
+            -v "${{ github.workspace }}:/data/openpilot" \
             -e "CLEAN=${CLEAN}" \
             "$IMAGE" bash -euo pipefail <<'EOF'
           mkdir -p /sys/firmware 2>/dev/null || true
@@ -104,8 +104,8 @@ jobs:
           printf "comma tizi" > /sys/firmware/devicetree/base/model
           mkdir -p /data/scons_cache
 
-          cd /openpilot
-          git config --global --add safe.directory /openpilot
+          cd /data/openpilot
+          git config --global --add safe.directory /data/openpilot
 
           TARGETS=(
             openpilot/common
@@ -130,8 +130,11 @@ jobs:
           CI=1 SKIP_TINYGRAD_COMPILE=1 scons --minimal -j"$(nproc)" "${TARGETS[@]}"
           echo "SCons build succeeded in $((SECONDS - START))s"
 
+          # Verify RUNPATH points at /data/openpilot, not a temporary mount path
+          readelf -d openpilot/sunnypilot/selfdrive/locationd/locationd | grep -q '/data/openpilot/openpilot/sunnypilot/selfdrive/locationd/models/generated'
+
           echo "Running runtime smoke test..."
-          PYTHONPATH=/openpilot:/openpilot/opendbc_repo:/openpilot/msgq_repo:/openpilot/rednose_repo \
+          PYTHONPATH=/data/openpilot:/data/openpilot/opendbc_repo:/data/openpilot/msgq_repo:/data/openpilot/rednose_repo \
             python3 -c "from openpilot.common.params import Params; from openpilot.cereal import messaging, custom; from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, FollowLevel; from opendbc.car.rivian.interface import CarInterface; LongitudinalMpc(); print('Smoke test OK')"
           EOF
 
