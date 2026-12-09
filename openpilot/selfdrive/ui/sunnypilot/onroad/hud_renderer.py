@@ -24,6 +24,13 @@ from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 
 SLA_ACTIVE_COLOR = rl.Color(0x91, 0x9b, 0x95, 0xff)
+BRIDGE_OK_COLOR = rl.Color(50, 215, 75, 255)
+BRIDGE_STALE_COLOR = rl.Color(235, 65, 65, 255)
+PERSONALITY_LABELS = {
+  "aggressive": "A",
+  "standard": "S",
+  "relaxed": "R",
+}
 
 
 class HudRendererSP(HudRenderer):
@@ -44,10 +51,24 @@ class HudRendererSP(HudRenderer):
     self.icbm_active_counter: int = 0
     self.speed_cluster: float = 0.0
     self.speed_conv: float = CV.MS_TO_KPH if ui_state.is_metric else CV.MS_TO_MPH
+    self.bridge_live: bool = False
+    self.follow_level: int = 0
+    self.personality_label: str = "S"
 
   def _update_state(self) -> None:
     if ui_state.sm.recv_frame["carState"] < ui_state.started_frame:
+      self.bridge_live = False
+      self.follow_level = 0
       return
+
+    sm = ui_state.sm
+    self.bridge_live = (
+      sm.alive["rivianBridgeSP"]
+      and sm.recv_frame["rivianBridgeSP"] >= ui_state.started_frame
+      and not sm["rivianBridgeSP"].stale
+    )
+    self.follow_level = int(sm["selfdriveStateSP"].followLevel)
+    self.personality_label = PERSONALITY_LABELS.get(str(sm["selfdriveState"].personality), "S")
 
     if ui_state.CP_SP is not None:
       self.pcm_cruise_speed = ui_state.CP_SP.pcmCruiseSpeed
@@ -128,11 +149,49 @@ class HudRendererSP(HudRenderer):
       set_speed_color,
     )
 
+  def _draw_rivian_bridge_status(self, rect: rl.Rectangle) -> None:
+    if ui_state.CP is None or ui_state.CP.brand != "rivian":
+      return
+
+    set_speed_width = UI_CONFIG.set_speed_width_metric if ui_state.is_metric else UI_CONFIG.set_speed_width_imperial
+    x = rect.x + 60 + (UI_CONFIG.set_speed_width_imperial - set_speed_width) // 2
+    y = rect.y + 45 + UI_CONFIG.set_speed_height + 14
+    pill_height = 56
+
+    pill_rect = rl.Rectangle(x, y, set_speed_width, pill_height)
+    rl.draw_rectangle_rounded(pill_rect, 0.5, 10, COLORS.BLACK_TRANSLUCENT)
+    rl.draw_rectangle_rounded_lines_ex(pill_rect, 0.5, 10, 4, COLORS.BORDER_TRANSLUCENT)
+
+    has_level = self.follow_level in (1, 2, 3, 4)
+    label = str(self.follow_level) if has_level else self.personality_label
+    label_size = 38
+    text_dim = measure_text_cached(self._font_bold, label, label_size)
+
+    dot_radius = 12
+    gap = 18
+    content_width = dot_radius * 2 + gap + text_dim.x
+    start_x = x + (set_speed_width - content_width) / 2
+    center_y = y + pill_height / 2
+
+    dot_color = BRIDGE_OK_COLOR if self.bridge_live else BRIDGE_STALE_COLOR
+    rl.draw_circle(int(start_x + dot_radius), int(center_y), dot_radius, dot_color)
+
+    text_color = COLORS.WHITE if has_level else COLORS.GREY
+    rl.draw_text_ex(
+      self._font_bold,
+      label,
+      rl.Vector2(start_x + dot_radius * 2 + gap, center_y - text_dim.y / 2),
+      label_size,
+      0,
+      text_color,
+    )
+
   def _draw_current_speed(self, rect: rl.Rectangle) -> None:
     self.speed_renderer.render(rect)
 
   def _render(self, rect: rl.Rectangle) -> None:
     super()._render(rect)
+    self._draw_rivian_bridge_status(rect)
 
     if ui_state.torque_bar:
       torque_rect = rect
