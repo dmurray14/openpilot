@@ -151,9 +151,9 @@ class CarControllerParams:
     MAX_ANGLE_RATE=2.5,  # deg/10ms frame
   )
 
-  # hard braking for a lead, ~0.66 g. The planner only goes past opendbc's -3.5 when the MPC brakes for a
-  # present lead (drive_helpers.get_lead_accel_min), cruise and comfort braking are unchanged
-  ACCEL_MIN = -6.5  # m/s^2
+  # hard braking for a lead. Rivian VDM faults with Imps_Cmd below -4.5 m/s^2 (-4.46 accepted, -4.63 faulted);
+  # -4.3 keeps the hard-brake dual-MPC active (< -3.5) with margin inside the VDM limit.
+  ACCEL_MIN = -4.3  # m/s^2
   ACCEL_MAX = 2.0  # m/s^2
 
   def __init__(self, CP):

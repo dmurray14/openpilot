@@ -172,14 +172,13 @@ class TestRivianControllerSafety(unittest.TestCase):
     self.assertTrue(all(a.torqueOutputCan == 0 for a, _ in sent))
 
   def test_hard_brake_reaches_can(self):
-    # yeet-angle-brake: -6.5 m/s^2 is encoded in ACM_longitudinalRequest and passes panda safety,
-    # anything below is clipped to it, on both long paths (kit + long harness, torque fallback)
-    self.assertEqual(CarControllerParams.ACCEL_MIN, -6.5)
+    # hard lead braking capped at -4.3 m/s^2 (safely inside VDM's -4.5 m/s^2 Imps_Cmd limit)
+    self.assertEqual(CarControllerParams.ACCEL_MIN, -4.3)
     for angle_kit in (True, False):
       with self.subTest(angle_kit=angle_kit):
         CI = startup(angle_kit=angle_kit, long_kit=angle_kit, alpha_long=angle_kit)
         self.assertTrue(CI.CP.openpilotLongitudinalControl)
-        self.assertEqual(CI.get_pid_accel_limits(CI.CP, CI.CP_SP, 30., 30.), (-6.5, 2.0))
+        self.assertEqual(CI.get_pid_accel_limits(CI.CP, CI.CP_SP, 30., 30.), (-4.3, 2.0))
         self.safety.set_safety_hooks(structs.CarParams.SafetyModel.rivian, CI.CP.safetyConfigs[0].safetyParam)
         self.safety.init_tests()
         self.safety.set_controls_allowed(True)
@@ -189,7 +188,7 @@ class TestRivianControllerSafety(unittest.TestCase):
         CI.CS.sccm_wheel_touch = CI.can_parsers[Bus.pt].vl["SCCM_WheelTouch"]
         CI.CS.vdm_adas_status = []
         parser = CANParser("rivian_primary_actuator", [("ACM_longitudinalRequest", float("nan"))], 0)
-        for accel, expected in ((-3.5, -3.5), (-5.0, -5.0), (-6.5, -6.5), (-9.0, -6.5)):
+        for accel, expected in ((-3.5, -3.5), (-4.0, -4.0), (-4.3, -4.3), (-6.5, -4.3)):
           CC = structs.CarControl(enabled=True, longActive=True)
           CC.actuators.accel = accel
           self.frame += 1

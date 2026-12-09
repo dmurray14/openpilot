@@ -147,8 +147,8 @@ class TestAggressiveTune(OpenpilotTestCase):
   def test_within_accel_limits(self):
     # openpilot's ACCEL_MAX (ISO 15622 comfort limit) and the Rivian panda limit (rivian.h max_accel 200 = 2.0 m/s²)
     self.assertEqual((car_interfaces.ACCEL_MIN, car_interfaces.ACCEL_MAX), (-3.5, 2.0))
-    # yeet-angle-brake: the Rivian brakes to -6.5 for a present lead (TestRivianHardBrake), max accel is unchanged
-    self.assertEqual((CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX), (-6.5, 2.0))
+    # Rivian hard lead brake capped at -4.3 m/s^2 (safely inside VDM's -4.5 m/s^2 Imps_Cmd limit)
+    self.assertEqual((CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX), (-4.3, 2.0))
     rivian_h = (ROOT / "opendbc_repo/opendbc/safety/modes/rivian.h").read_text()
     self.assertIn(".max_accel = 200,", rivian_h)
     self.assertIn(".min_accel = -650,", rivian_h)
@@ -500,11 +500,11 @@ class TestRivianHardBrake(OpenpilotTestCase):
 
   def test_limits(self):
     self.assertEqual(ACCEL_MIN, -3.5)
-    self.assertEqual(CarControllerParams.ACCEL_MIN, -6.5)
-    self.assertEqual(drive_helpers.get_lead_accel_min(self.CP), -6.5)
+    self.assertEqual(CarControllerParams.ACCEL_MIN, -4.3)
+    self.assertEqual(drive_helpers.get_lead_accel_min(self.CP), -4.3)
     self.assertEqual(drive_helpers.get_lead_accel_min(structs.CarParams(brand="honda")), ACCEL_MIN)
-    self.assertEqual(CarInterface.get_pid_accel_limits(self.CP, self.CP_SP, 30., 30.), (-6.5, 2.0))
-    self.assertEqual(longitudinal_planner.LongitudinalPlanner(self.CP, self.CP_SP).lead_accel_min, -6.5)
+    self.assertEqual(CarInterface.get_pid_accel_limits(self.CP, self.CP_SP, 30., 30.), (-4.3, 2.0))
+    self.assertEqual(longitudinal_planner.LongitudinalPlanner(self.CP, self.CP_SP).lead_accel_min, -4.3)
     src = (ROOT / "opendbc_repo/opendbc/safety/modes/rivian.h").read_text()
     limits = re.search(r"RIVIAN_LONG_LIMITS = \{(.*?)\n  \};", src, re.S).group(1)
     self.assertIn(".min_accel = -650,", limits)
@@ -514,11 +514,10 @@ class TestRivianHardBrake(OpenpilotTestCase):
     self.assertEqual(long_mpc.COMFORT_BRAKE, 3.0)
 
   def test_hard_lead_brake(self):
-    # 30 m/s, lead 30 m ahead brakes at 8 m/s^2: the MPC goes past -3.5 for the lead, down to -6.5 and no further
-    # (at 6 m/s^2 the aggressive tune, yeet-angle-brake-tune, starts braking early enough to peak at -6.3)
+    # 30 m/s, lead 30 m ahead brakes at 8 m/s^2: the MPC goes past -3.5 for the lead, down to -4.3 and no further
     out = run_plant(self.CP, self.CP_SP, 8., 30., 30., [0., 1., 4.75], [30., 30., 0.])
     accels = [a for a, _ in out]
-    self.assertAlmostEqual(min(accels), -6.5, places=3)
+    self.assertAlmostEqual(min(accels), -4.3, places=3)
     self.assertTrue(all(src in long_mpc.MPC_SOURCES for a, src in out if a < ACCEL_MIN))
     # other brands keep -3.5 in the same maneuver
     honda = self.CP.copy()
@@ -543,12 +542,12 @@ class TestRivianHardBrake(OpenpilotTestCase):
     # experimental mode asking for more than the MPC (from 2 s, while it brakes hard for the lead)
     # must not cap the MPC's lead braking at -3.5
     out = run_plant(self.CP, self.CP_SP, 8., 30., 30., [0., 1., 4.75], [30., 30., 0.], e2e=True, desired_accel=-9., desired_accel_t=2.)
-    self.assertAlmostEqual(min(a for a, _ in out), -6.5, places=3)
+    self.assertAlmostEqual(min(a for a, _ in out), -4.3, places=3)
     self.assertTrue(all(src in long_mpc.MPC_SOURCES for a, src in out if a < ACCEL_MIN))
 
   def test_excessive_actuation_margin(self):
-    # same 3.5 m/s^2 margin past the car's limit as stock (-7 for -3.5): -10 for the Rivian, other brands unchanged
-    self.assertEqual(ExcessiveActuationCheck(self.CP)._accel_min_excessive, -10.)
+    # same 3.5 m/s^2 margin past the car's limit as stock (-7 for -3.5): -7.8 for -4.3, other brands unchanged
+    self.assertAlmostEqual(ExcessiveActuationCheck(self.CP)._accel_min_excessive, -7.8, places=6)
     self.assertEqual(ExcessiveActuationCheck(structs.CarParams(brand="honda"))._accel_min_excessive, ACCEL_MIN * 2)
     self.assertEqual(ExcessiveActuationCheck()._accel_min_excessive, ACCEL_MIN * 2)
 
