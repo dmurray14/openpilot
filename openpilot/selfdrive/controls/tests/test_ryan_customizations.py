@@ -240,9 +240,11 @@ class TestRivianLongitudinalTune(OpenpilotTestCase):
 
   # rows 12, 13, 14
   def test_long_tune(self):
-    self.assertAlmostEqual(self.CP.longitudinalActuatorDelay, 0.35, places=6)
+    self.assertAlmostEqual(self.CP.longitudinalActuatorDelay, 0.25, places=6)
     self.assertEqual(self.CP.stopAccel, 0.)
-    self.assertEqual(list(self.CP.longitudinalTuning.kiV), [0.])
+    self.assertEqual(list(self.CP.longitudinalTuning.kiBP), [0., 20.])
+    self.assertAlmostEqual(self.CP.longitudinalTuning.kiV[0], 0.35, places=6)
+    self.assertAlmostEqual(self.CP.longitudinalTuning.kiV[1], 0.2, places=6)
 
   # rows 16, 17 (kit: with the long harness)
   def test_openpilot_long_and_radar(self):

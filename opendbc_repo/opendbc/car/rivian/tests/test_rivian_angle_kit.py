@@ -76,8 +76,10 @@ class TestRivianAngleKitDetection(unittest.TestCase):
         self.assertEqual(CP.safetyConfigs[0].safetyParam, RivianSafetyFlags.LONG_CONTROL)
         self.assertIsNotNone(CI.CS.bridge)
         self.assertIsNone(CI.CC.erc)
-        self.assertAlmostEqual(CP.longitudinalActuatorDelay, 0.35, places=5)
-        self.assertEqual(list(CP.longitudinalTuning.kiV), [0.])
+        self.assertAlmostEqual(CP.longitudinalActuatorDelay, 0.25, places=5)
+        self.assertEqual(list(CP.longitudinalTuning.kiBP), [0., 20.])
+        self.assertAlmostEqual(CP.longitudinalTuning.kiV[0], 0.35, places=5)
+        self.assertAlmostEqual(CP.longitudinalTuning.kiV[1], 0.2, places=5)
 
   def test_bridge_set_speed_without_kit(self):
     # set speed and follow distance come from the Rivian bridge, there are no forwarded kit buttons

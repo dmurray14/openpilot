@@ -57,8 +57,10 @@ class CarInterface(CarInterfaceBase):
       ret.safetyConfigs[0].safetyParam |= RivianSafetyFlags.LONG_CONTROL.value
       ret.radarUnavailable = False
 
-    # yeetfollow's longitudinal tune in both paths, the long actuator (ACM_longitudinalRequest) is the same with and without the kit
-    ret.longitudinalActuatorDelay = 0.35
+    # longitudinal tune calibrated from R1 drive logs (constant ~-0.17 m/s^2 VDM bias, ~0.22 s total lag)
+    ret.longitudinalTuning.kiBP = [0., 20.]
+    ret.longitudinalTuning.kiV = [0.35, 0.2]
+    ret.longitudinalActuatorDelay = 0.25
     # yeetfollow's vEgoStopping 0.25 is a deprecated CarParam here, see drive_helpers.STOP_SPEED_BRAND
     ret.stopAccel = 0
 
